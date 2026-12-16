@@ -36,7 +36,7 @@ Makefile                     `make bootstrap`: installs Argo CD, then the root A
 | `rabbitmq-system` | RabbitMQ cluster operator | Manages the `rabbitmq` cluster |
 | `kube-system` | metrics-server | Pods' current CPU and memory, for HorizontalPodAutoscalers and `kubectl top` |
 | `keda` | KEDA | Scales Deployments on events; importer-worker on its queue's length |
-| `data` | `postgres` (1 instance, Postgres 18) behind `postgres-pooler-rw` (PgBouncer, transaction mode), `rabbitmq` (1 replica, 4.3), `redis` (8, with an exporter sidecar) | Services: `postgres-pooler-rw` (apps), `postgres-rw`/`-ro`/`-r` (migrations, Grafana), `rabbitmq`, `redis` |
+| `data` | `postgres` (1 instance, Postgres 18) behind `postgres-pooler-rw` (PgBouncer, transaction mode), `rabbitmq` (1 replica, 4.3), `redis` (8, `noeviction`, with an exporter sidecar) | Services: `postgres-pooler-rw` (apps), `postgres-rw`/`-ro`/`-r` (migrations, Grafana), `rabbitmq`, `redis` |
 | `monitoring` | Prometheus, Grafana, Loki, Tempo, Alloy, cAdvisor, node-exporter, kube-state-metrics | Grafana and Prometheus pick up dashboards, ServiceMonitors and PodMonitors from every namespace |
 | `argocd` | Argo CD, Image Updater | Deploys this repo and the apps from Git, and commits the apps' new image tags. UI at `http://homelab.home.arpa:30081`, user `admin`; `make argocd-password` prints the first password |
 
@@ -100,6 +100,20 @@ gh repo deploy-key add padel-admin-deploy-key.pub -R c88lopez/padel-admin --allo
 kubectl -n argocd create secret generic padel-admin-git-write --from-file=sshPrivateKey=padel-admin-deploy-key
 rm padel-admin-deploy-key padel-admin-deploy-key.pub
 
+# communications' database user (the `communications` role in manifests/data/postgres.yaml).
+# Its repo's `make secrets` reads it, with the shared communications-keys
+# Secret (which that target creates) and communications-whatsapp (the Meta
+# app's credentials, created as its README says).
+kubectl -n data create secret generic communications-postgres-role --type=kubernetes.io/basic-auth \
+  --from-literal=username=communications --from-literal=password='<communications password>'
+kubectl -n data label secret communications-postgres-role cnpg.io/reload=true
+
+# Image Updater's deploy key for communications, like deny-list's.
+ssh-keygen -t ed25519 -N '' -C argocd-image-updater -f communications-deploy-key
+gh repo deploy-key add communications-deploy-key.pub -R c88lopez/communications --allow-write -t argocd-image-updater
+kubectl -n argocd create secret generic communications-git-write --from-file=sshPrivateKey=communications-deploy-key
+rm communications-deploy-key communications-deploy-key.pub
+
 # padel-admin's local development user (the `padel_admin_dev` role): owns only
 # the dev, test and e2e databases, and pg_hba refuses it on the others. Its
 # repo's Makefile reads it for make run and the tests.
@@ -124,7 +138,7 @@ kubectl -n data create secret generic redis-secret --from-literal=REDIS_PASSWORD
 make bootstrap
 ```
 
-`make bootstrap` installs Argo CD from `helm/argocd.yaml` and applies the root Application. Argo CD then syncs `apps/` in waves, each waiting for the previous one to be Healthy: cert-manager, then Prometheus (whose CRDs the monitors need, the CloudNativePG chart's PodMonitor included), then the operators, the data services, the rest of monitoring, and last Argo CD itself, Image Updater and the importer's Application. The apps' Secrets aren't in Git: once `postgres-app` and `rabbitmq-default-user` exist, create the importer's from its repo (`make secrets`), and deny-list's and padel-admin's from their own, then sync them in Argo CD.
+`make bootstrap` installs Argo CD from `helm/argocd.yaml` and applies the root Application. Argo CD then syncs `apps/` in waves, each waiting for the previous one to be Healthy: cert-manager, then Prometheus (whose CRDs the monitors need, the CloudNativePG chart's PodMonitor included), then the operators, the data services, the rest of monitoring, and last Argo CD itself, Image Updater and the importer's Application. The apps' Secrets aren't in Git: once `postgres-app` and `rabbitmq-default-user` exist, create the importer's from its repo (`make secrets`), and deny-list's, padel-admin's and communications' from their own, then sync them in Argo CD.
 
 ## Changing something
 
@@ -143,6 +157,7 @@ Each app's manifests live in its own repo; `manifests/argocd/` has one Applicati
 | `importer` | `c88lopez/importer`, `k8s/` on `main` | automatic, with prune; no selfHeal |
 | `deny-list` | `c88lopez/deny-list`, `k8s/` on `main`; NodePort 30083 | automatic, with prune; no selfHeal |
 | `padel-admin` | `c88lopez/padel-admin`, `k8s/` on `main`; NodePort 30084 | automatic, with prune; no selfHeal |
+| `communications` | `c88lopez/communications`, `k8s/` on `main`; NodePort 30085 | automatic, with prune; no selfHeal |
 
 Image Updater deploys new releases. Every 2 minutes it checks the registry for each image in `manifests/argocd/*-image-updater.yaml`. When it finds a newer `x.y.z` tag in the allowed range, it commits it to the app's kustomization on `main` with the app's deploy key, and Argo CD syncs that commit. For importer, `make release VERSION=1.7.0` is the whole release. To pause it, `kubectl -n argocd scale deployment/argocd-image-updater-controller --replicas=0`. To roll back, add the bad version to the rule's `ignoreTags` (`commonUpdateSettings.ignoreTags: ["1.7.0"]`) and merge it, then revert its commit in the app's repo. Reverting alone doesn't stick: on its next check Image Updater sees the bad tag is still the newest and commits it again.
 

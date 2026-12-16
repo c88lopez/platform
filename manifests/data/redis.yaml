@@ -25,8 +25,12 @@ spec:
         - 'yes'
         - "--maxmemory"
         - 200mb
+        # noeviction: when full, writes fail instead of Redis dropping keys.
+        # communications' BullMQ queues need it (an evicted key is a lost job
+        # or lock); importer's rate limiter fails open and deny-list's sets
+        # are a copy of Postgres, so they live with a failed write.
         - "--maxmemory-policy"
-        - allkeys-lru
+        - noeviction
         env:
         - name: REDIS_PASSWORD
           valueFrom:

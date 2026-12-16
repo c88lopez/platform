@@ -38,7 +38,7 @@ configs:
 server:
   service:
     type: NodePort
-    nodePortHttp: 30081 # importer-api has 30080, importer-graphql 30082, deny-list 30083
+    nodePortHttp: 30081 # importer-api has 30080, importer-graphql 30082, deny-list 30083, padel-admin 30084, communications 30085
     nodePortHttps: 30444
   metrics:
     enabled: true
