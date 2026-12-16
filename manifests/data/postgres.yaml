@@ -41,6 +41,13 @@ spec:
       login: true
       passwordSecret:
         name: padel-admin-postgres-role
+    # communications' user: owns the communications database (below) and its
+    # test database (communications_test, from that repo's k8s/dev/).
+    - name: communications
+      ensure: present
+      login: true
+      passwordSecret:
+        name: communications-postgres-role
     # padel-admin's local development user, for the laptop (make tunnel): owns
     # padel_admin_dev, padel_admin_test and padel_admin_e2e (that repo's
     # k8s/dev/), and pg_hba (below) refuses it on every other database. No
@@ -115,6 +122,18 @@ spec:
     name: postgres
   name: padel_admin
   owner: padel_admin
+---
+# communications' own database, like deny-list's.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: communications
+  namespace: data
+spec:
+  cluster:
+    name: postgres
+  name: communications
+  owner: communications
 ---
 # PgBouncer in front of `postgres`, so the services' pods share a small, fixed
 # number of real connections instead of each pod holding its own. Services
